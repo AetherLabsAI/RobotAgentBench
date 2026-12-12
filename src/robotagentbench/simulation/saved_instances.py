@@ -53,7 +53,7 @@ def read(path):
             value[key]=item
         return value
     def nonfinite(value):raise ValueError('Nonfinite JSON is not allowed')
-    return json.loads(Path(path).read_text(),object_pairs_hook=unique,parse_constant=nonfinite)
+    return json.loads(Path(path).read_text(encoding='utf-8'),object_pairs_hook=unique,parse_constant=nonfinite)
 
 
 def digest(path):
