@@ -1,8 +1,10 @@
 """Synthetic filesystem-only saved-bank contracts; never task preparation."""
 import io
 import json
+import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +21,7 @@ class SavedInstances(unittest.TestCase):
 
     def write(self,name,value):
         path=self.root/name;path.parent.mkdir(parents=True,exist_ok=True)
-        path.write_text(json.dumps(value));return path
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8');return path
 
     def source(self,kind,path,public_inputs=()):
         row=dict(kind=kind,index=str(path),sha256=saved.digest(path),public_inputs=list(public_inputs))
@@ -39,10 +41,10 @@ class SavedInstances(unittest.TestCase):
         path=self.write('short/index.json',dict(schema='robotagentbench.short_instance_bank.v1',instances=rows))
         return self.source('short',path),rows
 
-    def composite(self):
+    def composite(self, prompt='Public current v4 request', context='Public household memory'):
         folder='composite';launch=self.write(folder+'/launch.json',dict(task_name='openend',initial_base_xyyaw=[0.,0.,0.]))
         manifest=self.write(folder+'/manifest.json',dict(layout_id=43,objects=[dict(id='cup',visible_bounds_world_m=[[1.,2.,3.],[2.,3.,4.]])]))
-        public=self.write(folder+'/public_input.json',dict(prompt='Public current v4 request',context='Public household memory'))
+        public=self.write(folder+'/public_input.json',dict(prompt=prompt,context=context))
         files={name:dict(path=str(path),sha256=saved.digest(path))for name,path in [('launch',launch),('manifest',manifest),('public_input.json',public)]}
         geometry=dict(layout_id=43,initial_base_xyyaw=[0.,0.,0.],objects=json.loads(manifest.read_text())['objects'])
         signature=saved.fingerprint(geometry)
@@ -92,6 +94,20 @@ class SavedInstances(unittest.TestCase):
         short=saved.select(self.plan(),'prepare_coffee',2)
         self.assertIsNone(short['model_input']);self.assertEqual(short['model_input_binding']['status'],'pending_worker_public_instruction')
         self.assertNotIn('torch',sys.modules);self.assertNotIn('pxr',sys.modules);self.assertNotIn('isaacsim',sys.modules)
+
+    def test_cli_select_reads_utf8_public_input_in_c_locale(self):
+        prompt = '请招待客人'
+        context = 'Le café est servi.'
+        self.composite(prompt=prompt, context=context)
+        plan = self.write('plan.json', self.plan())
+        command = [
+            sys.executable, '-m', 'robotagentbench', 'instances', 'select',
+            str(plan), '--task', 'host_guests', '--episode', '1',
+        ]
+        env = dict(os.environ, LC_ALL='C', PYTHONUTF8='0', PYTHONCOERCECLOCALE='0')
+        result = subprocess.run(command, env=env, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertEqual(json.loads(result.stdout)['model_input'], dict(instruction=prompt, context=context))
 
     def test_tamper_and_nonphysical_seed_only_duplicates_reject(self):
         source,rows=self.short((1.,1.))
